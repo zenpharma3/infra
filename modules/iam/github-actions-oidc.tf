@@ -1,14 +1,19 @@
 
 # ─── GitHub Actions OIDC Federation ─────────────────────────────────────
+#
+# Allows GitHub Actions workflows to assume an AWS IAM role
+# without storing long-lived AWS credentials in GitHub Secrets.
+#
+# GitHub OIDC subject format:
+# repo:ORGANIZATION@ORG_ID/REPOSITORY@REPO_ID:ref:refs/heads/BRANCH
+
+# ─── OIDC Provider ──────────────────────────────────────────────────────
 
 resource "aws_iam_openid_connect_provider" "github_actions" {
   url = "https://token.actions.githubusercontent.com"
 
-  client_id_list = ["sts.amazonaws.com"]
-
-  thumbprint_list = [
-    "6938fd4d98bab03faadb97b34396831e3780aea1",
-    "1c58a3a8518e8759bf075b76b750d4f2df264fcd1",
+  client_id_list = [
+    "sts.amazonaws.com"
   ]
 
   tags = {
@@ -21,8 +26,11 @@ resource "aws_iam_openid_connect_provider" "github_actions" {
 
 data "aws_iam_policy_document" "github_actions_assume_role" {
   statement {
-    actions = ["sts:AssumeRoleWithWebIdentity"]
-    effect  = "Allow"
+    effect = "Allow"
+
+    actions = [
+      "sts:AssumeRoleWithWebIdentity"
+    ]
 
     principals {
       type = "Federated"
@@ -32,12 +40,17 @@ data "aws_iam_policy_document" "github_actions_assume_role" {
       ]
     }
 
+    # Validate OIDC audience
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:aud"
-      values   = ["sts.amazonaws.com"]
+
+      values = [
+        "sts.amazonaws.com"
+      ]
     }
 
+    # Validate GitHub repository and branch
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
@@ -50,10 +63,11 @@ data "aws_iam_policy_document" "github_actions_assume_role" {
   }
 }
 
-# ─── GitHub Actions IAM Role ────────────────────────────────────────────
+# ─── IAM Role ───────────────────────────────────────────────────────────
 
 resource "aws_iam_role" "github_actions_ci" {
-  name               = "${var.project}-${var.env}-github-actions-role"
+  name = "${var.project}-${var.env}-github-actions-role"
+
   assume_role_policy = data.aws_iam_policy_document.github_actions_assume_role.json
 
   max_session_duration = 3600
@@ -65,7 +79,7 @@ resource "aws_iam_role" "github_actions_ci" {
   }
 }
 
-# ─── IAM Permissions ────────────────────────────────────────────────────
+# ─── IAM Permissions Policy ─────────────────────────────────────────────
 
 resource "aws_iam_policy" "github_actions_ci_policy" {
   name        = "${var.project}-${var.env}-github-actions-policy"
@@ -75,12 +89,20 @@ resource "aws_iam_policy" "github_actions_ci_policy" {
     Version = "2012-10-17"
 
     Statement = [
+
+      # ECR Authentication
       {
-        Sid      = "ECRAuth"
-        Effect   = "Allow"
-        Action   = ["ecr:GetAuthorizationToken"]
+        Sid    = "ECRAuth"
+        Effect = "Allow"
+
+        Action = [
+          "ecr:GetAuthorizationToken"
+        ]
+
         Resource = "*"
       },
+
+      # ECR Image Push and Repository Access
       {
         Sid    = "ECRPush"
         Effect = "Allow"
@@ -95,27 +117,29 @@ resource "aws_iam_policy" "github_actions_ci_policy" {
           "ecr:CompleteLayerUpload",
           "ecr:DescribeRepositories",
           "ecr:ListImages",
-          "ecr:DescribeImages",
+          "ecr:DescribeImages"
         ]
 
         Resource = "arn:aws:ecr:*:${var.aws_account_id}:repository/*"
       },
+
+      # EKS Cluster Read Access
       {
         Sid    = "EKSRead"
         Effect = "Allow"
 
         Action = [
           "eks:DescribeCluster",
-          "eks:ListClusters",
+          "eks:ListClusters"
         ]
 
         Resource = "*"
-      },
+      }
     ]
   })
 }
 
-# ─── Attach IAM Policy ──────────────────────────────────────────────────
+# ─── Attach Policy to IAM Role ──────────────────────────────────────────
 
 resource "aws_iam_role_policy_attachment" "github_actions_ci_policy_attachment" {
   role       = aws_iam_role.github_actions_ci.name
